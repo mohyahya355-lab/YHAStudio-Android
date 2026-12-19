@@ -1,0 +1,35 @@
+CARA BUILD FILE .APK & .AAB YHASTUDIO GRATIS DI GITHUB (TANPA ANDROID STUDIO)
+=============================================================================
+
+Proyek ini adalah aplikasi Android native (Kotlin, Android 8.0 - Android 15),
+bersih tanpa iklan, mendukung unduh audio MP3/WAV langsung ke folder Download HP,
+tombol Back bawaan, splash screen, dan siap untuk Google Play Store (.aab).
+
+LANGKAH BUILD DI CLOUD (GRATIS, ±3 MENIT):
+1. Buka https://github.com dan login (atau daftar gratis).
+2. Klik tombol "+" di pojok kanan atas -> "New repository".
+   - Isi Repository name: YHAStudio-Android
+   - Pilih Private atau Public -> klik "Create repository".
+3. Di halaman repo baru, klik link "uploading an existing file".
+4. Ekstrak file ZIP ini di laptop, lalu seret SEMUA isi di dalam foldernya
+   (termasuk folder ".github", "app", "build.gradle.kts", "settings.gradle.kts",
+   dan "gradle.properties") ke area upload GitHub.
+   *Penting: Pastikan folder tersembunyi ".github" ikut terupload.*
+   Jika pakai Git di terminal, cukup jalankan:
+     git init
+     git add .
+     git commit -m "Initial YHAStudio Android app"
+     git branch -M main
+     git remote add origin https://github.com/USERNAME_KAMU/YHAStudio-Android.git
+     git push -u origin main
+5. Klik tombol hijau "Commit changes".
+6. Klik tab "Actions" di bagian atas repo -> tunggu workflow
+   "Build YHAStudio APK & Play Store AAB" selesai (centang hijau, ±2-3 menit).
+7. Klik nama workflow yang sudah hijau -> gulir ke bawah ke bagian "Artifacts":
+   - Unduh "YHAStudio-APK" -> ekstrak -> langsung instal app-release.apk di HP!
+   - Unduh "YHAStudio-PlayStore-AAB" jika suatu saat ingin upload ke Google Play Console.
+
+CATATAN UNTUK UPLOAD KE GOOGLE PLAY STORE:
+- Jika nanti benar-benar ingin rilis ke Play Store, buat keystore pribadi sekali saja
+  di laptop dan simpan baik-baik (jangan pakai keystore otomatis per-build), agar
+  update aplikasi berikutnya tetap diterima Google Play.

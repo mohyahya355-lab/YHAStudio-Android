@@ -1,7 +1,9 @@
 package com.yhastudio.app
 
 import android.annotation.SuppressLint
+import android.app.Activity
 import android.app.DownloadManager
+import android.content.ActivityNotFoundException
 import android.content.ContentValues
 import android.content.Intent
 import android.graphics.Bitmap
@@ -15,6 +17,7 @@ import android.view.View
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
 import android.webkit.URLUtil
+import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
@@ -26,6 +29,7 @@ import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
@@ -38,9 +42,91 @@ class MainActivity : AppCompatActivity() {
     private lateinit var progressBar: ProgressBar
     private lateinit var swipeRefresh: SwipeRefreshLayout
     private lateinit var offlineLayout: LinearLayout
+    private var filePathCallback: ValueCallback<Array<Uri>>? = null
+
+    private val fileChooserLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val callback = filePathCallback
+        filePathCallback = null
+        if (callback == null) return@registerForActivityResult
+
+        var results: Array<Uri>? = null
+        if (result.resultCode == Activity.RESULT_OK) {
+            val data = result.data
+            if (data != null) {
+                val clipData = data.clipData
+                val dataUri = data.data
+                if (clipData != null) {
+                    results = Array(clipData.itemCount) { i -> clipData.getItemAt(i).uri }
+                } else if (dataUri != null) {
+                    results = arrayOf(dataUri)
+                }
+            }
+        }
+        callback.onReceiveValue(results)
+    }
 
     companion object {
         private const val START_URL = "https://yhastudio-by-nohyahya.netlify.app"
+
+        private val DOWNLOAD_HOOK_JS = """
+            (function() {
+              if (window.__yhaDownloadHooked) return;
+              window.__yhaDownloadHooked = true;
+
+              const origRevoke = URL.revokeObjectURL.bind(URL);
+              URL.revokeObjectURL = function(url) {
+                setTimeout(function() { origRevoke(url); }, 10000);
+              };
+
+              async function handleDownload(href, filename) {
+                try {
+                  if (!href) return false;
+                  if (href.startsWith('data:')) {
+                    const m = href.match(/^data:([^;]+);/);
+                    const mime = (m && m[1]) ? m[1] : 'audio/mpeg';
+                    AndroidDownload.saveBase64(href, filename || 'YHAStudio_audio.mp3', mime);
+                    return true;
+                  }
+                  if (href.startsWith('blob:')) {
+                    const res = await fetch(href);
+                    const blob = await res.blob();
+                    const mime = blob.type || 'audio/mpeg';
+                    const reader = new FileReader();
+                    reader.onloadend = function() {
+                      AndroidDownload.saveBase64(reader.result, filename || 'YHAStudio_audio.mp3', mime);
+                    };
+                    reader.readAsDataURL(blob);
+                    return true;
+                  }
+                } catch (e) {
+                  AndroidDownload.onError(String(e));
+                }
+                return false;
+              }
+
+              const origClick = HTMLAnchorElement.prototype.click;
+              HTMLAnchorElement.prototype.click = function() {
+                const href = this.getAttribute('href') || this.href || '';
+                if (this.hasAttribute('download') && (href.startsWith('blob:') || href.startsWith('data:'))) {
+                  handleDownload(href, this.getAttribute('download') || '');
+                  return;
+                }
+                return origClick.apply(this, arguments);
+              };
+
+              document.addEventListener('click', function(ev) {
+                const a = ev.target && ev.target.closest ? ev.target.closest('a[download]') : null;
+                if (!a) return;
+                const href = a.getAttribute('href') || a.href || '';
+                if (href.startsWith('blob:') || href.startsWith('data:')) {
+                  ev.preventDefault();
+                  handleDownload(href, a.getAttribute('download') || '');
+                }
+              }, true);
+            })();
+        """.trimIndent()
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -105,6 +191,42 @@ class MainActivity : AppCompatActivity() {
                     swipeRefresh.isRefreshing = false
                 }
             }
+
+            override fun onShowFileChooser(
+                webView: WebView?,
+                filePathCallback: ValueCallback<Array<Uri>>?,
+                fileChooserParams: FileChooserParams?
+            ): Boolean {
+                this@MainActivity.filePathCallback?.onReceiveValue(null)
+                this@MainActivity.filePathCallback = filePathCallback
+
+                val intent = Intent(Intent.ACTION_GET_CONTENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    val mimeTypes = fileChooserParams?.acceptTypes
+                        ?.filter { it.isNotBlank() && it.contains("/") }
+                        ?: emptyList()
+                    type = if (mimeTypes.size == 1) mimeTypes[0] else "*/*"
+                    if (mimeTypes.size > 1) {
+                        putExtra(Intent.EXTRA_MIME_TYPES, mimeTypes.toTypedArray())
+                    }
+                    if (fileChooserParams?.mode == FileChooserParams.MODE_OPEN_MULTIPLE) {
+                        putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+                    }
+                }
+
+                return try {
+                    fileChooserLauncher.launch(Intent.createChooser(intent, "Pilih File Audio"))
+                    true
+                } catch (e: ActivityNotFoundException) {
+                    this@MainActivity.filePathCallback = null
+                    Toast.makeText(
+                        this@MainActivity,
+                        "Pemilih file tidak tersedia di HP.",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                    false
+                }
+            }
         }
 
         webView.webViewClient = object : WebViewClient() {
@@ -116,6 +238,7 @@ class MainActivity : AppCompatActivity() {
             override fun onPageFinished(view: WebView?, url: String?) {
                 swipeRefresh.isRefreshing = false
                 progressBar.visibility = View.GONE
+                view?.evaluateJavascript(DOWNLOAD_HOOK_JS, null)
             }
 
             override fun shouldOverrideUrlLoading(
@@ -125,7 +248,6 @@ class MainActivity : AppCompatActivity() {
                 val uri = request?.url ?: return false
                 val url = uri.toString()
 
-                // Buka WhatsApp, telepon, email, atau Play Store di aplikasi bawaan HP
                 if (url.startsWith("whatsapp:") ||
                     url.startsWith("https://wa.me/") ||
                     url.startsWith("https://api.whatsapp.com/") ||
@@ -162,7 +284,6 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        // Tangani unduhan file (termasuk blob: MP3/WAV dari web TTS)
         webView.setDownloadListener { url, _, contentDisposition, mimeType, _ ->
             val fileName = URLUtil.guessFileName(url, contentDisposition, mimeType)
             when {
@@ -241,17 +362,22 @@ class MainActivity : AppCompatActivity() {
                     return
                 }
                 val bytes = Base64.decode(base64Data, Base64.DEFAULT)
-                val finalName = if (fileName.contains(".")) fileName else "YHAStudio_${System.currentTimeMillis()}.mp3"
+                val cleanName = fileName.trim().ifEmpty { "YHAStudio_${System.currentTimeMillis()}.mp3" }
+                val finalName = if (cleanName.contains(".")) cleanName else "$cleanName.mp3"
 
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                     val values = ContentValues().apply {
                         put(MediaStore.Downloads.DISPLAY_NAME, finalName)
                         put(MediaStore.Downloads.MIME_TYPE, mimeType)
                         put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
+                        put(MediaStore.Downloads.IS_PENDING, 1)
                     }
                     val uri = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
                     if (uri != null) {
                         contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
+                        values.clear()
+                        values.put(MediaStore.Downloads.IS_PENDING, 0)
+                        contentResolver.update(uri, values, null, null)
                     }
                 } else {
                     @Suppress("DEPRECATION")
